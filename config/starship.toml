@@ -1,0 +1,110 @@
+# terminal-glow — Catppuccin Mocha prompt (https://starship.rs/config/)
+"$schema" = 'https://starship.rs/config-schema.json'
+add_newline = true
+palette = "mocha"
+format = """
+$os$directory$git_branch$git_status$git_state$kubernetes$python$nodejs$golang$terraform$docker_context$cmd_duration$fill$time
+$character"""
+
+[palettes.mocha]
+rosewater = "#f5e0dc"
+pink = "#f5c2e7"
+mauve = "#cba6f7"
+red = "#f38ba8"
+peach = "#fab387"
+yellow = "#f9e2af"
+green = "#a6e3a1"
+teal = "#94e2d5"
+sky = "#89dceb"
+sapphire = "#74c7ec"
+blue = "#89b4fa"
+lavender = "#b4befe"
+text = "#cdd6f4"
+overlay1 = "#7f849c"
+surface1 = "#45475a"
+
+[os]
+disabled = false
+style = "bold peach"
+format = "[$symbol ]($style)"
+[os.symbols]
+Ubuntu = " "
+
+[directory]
+style = "bold blue"
+format = "[ $path]($style)[$read_only]($read_only_style) "
+read_only = " 󰌾"
+truncation_length = 4
+truncation_symbol = "…/"
+home_symbol = "~"
+
+[git_branch]
+symbol = " "
+style = "bold mauve"
+format = "[$symbol$branch]($style) "
+
+[git_status]
+style = "yellow"
+format = "([$all_status$ahead_behind]($style) )"
+conflicted = "⚔️ "
+ahead = "⇡${count} "
+behind = "⇣${count} "
+diverged = "⇕⇡${ahead_count}⇣${behind_count} "
+untracked = "?${count} "
+stashed = "≡${count} "
+modified = "✎${count} "
+staged = "+${count} "
+deleted = "✘${count} "
+renamed = "»${count} "
+
+[kubernetes]
+disabled = false
+symbol = "☸ "
+style = "bold sapphire"
+format = "[$symbol$context( \\($namespace\\))]($style) "
+
+[python]
+symbol = " "
+style = "green"
+format = "[$symbol$version( \\($virtualenv\\))]($style) "
+
+[nodejs]
+symbol = " "
+style = "green"
+format = "[$symbol$version]($style) "
+
+[golang]
+symbol = " "
+style = "teal"
+format = "[$symbol$version]($style) "
+
+[terraform]
+symbol = "󱁢 "
+style = "lavender"
+format = "[$symbol$workspace]($style) "
+
+[docker_context]
+symbol = " "
+style = "blue"
+format = "[$symbol$context]($style) "
+
+[cmd_duration]
+min_time = 2000
+style = "peach"
+format = "[⏱ $duration]($style) "
+show_notifications = true
+min_time_to_notify = 45000
+
+[fill]
+symbol = " "
+
+[time]
+disabled = false
+time_format = "%H:%M"
+style = "overlay1"
+format = "[ $time]($style)"
+
+[character]
+success_symbol = "[❯](bold green)"
+error_symbol = "[❯](bold red)"
+vimcmd_symbol = "[❮](bold green)"
