@@ -11,7 +11,8 @@ MARK="# terminal-glow"
 LANG_OPT="" DO_PKGS=1 DO_FONT=1 DO_GNOME=1 DO_CLAUDE=1
 while [ $# -gt 0 ]; do
   case "$1" in
-    --lang) LANG_OPT="${2:-}"; shift ;;
+    --lang) [ $# -ge 2 ] || { echo "--lang needs a value: en | ka" >&2; exit 1; }
+            LANG_OPT="$2"; shift ;;
     --lang=*) LANG_OPT="${1#*=}" ;;
     --no-packages) DO_PKGS=0 ;;
     --no-font) DO_FONT=0 ;;
@@ -35,14 +36,19 @@ have() { command -v "$1" >/dev/null 2>&1; }
 printf '%s%s\n  ✨ terminal-glow%s  %scolors · prompt · Claude Code status line%s\n' "$P" "$Bo" "$R" "$D" "$R"
 
 if [ -z "$LANG_OPT" ]; then
+  # re-install: keep the language already chosen in config.sh
+  cur=$(sed -n 's/^GLOW_LANG=\([a-z]*\).*/\1/p' "$DEST/config.sh" 2>/dev/null | head -n1)
   if [ -t 0 ]; then
-    read -rp "  Greeting & notification language [en/ka] (en): " LANG_OPT || true
+    read -rp "  Greeting & notification language [en/ka] (${cur:-en}): " LANG_OPT || true
   fi
-  LANG_OPT="${LANG_OPT:-en}"
+  LANG_OPT="${LANG_OPT:-${cur:-en}}"
 fi
 [[ "$LANG_OPT" == ka || "$LANG_OPT" == en ]] || { echo "--lang must be en or ka" >&2; exit 1; }
 
-mkdir -p "$DEST/claude" "$STATE" "$HOME/.local/bin"
+mkdir -p "$DEST/claude" "$DEST/bin" "$STATE" "$HOME/.local/bin"
+
+# Rewrite a file in place (keeps symlinks such as a dotfile-managed settings.json intact)
+write_over() { cat "$1" > "$2" && rm -f "$1"; }
 
 # ── 1. packages ─────────────────────────────────────────────────────
 if [ "$DO_PKGS" = 1 ]; then
@@ -91,28 +97,53 @@ step "Config files → ~/.config/terminal-glow"
 install -m 644 "$REPO/config/glow.zsh"      "$DEST/glow.zsh"
 install -m 755 "$REPO/claude/statusline.sh" "$DEST/claude/statusline.sh"
 install -m 755 "$REPO/claude/notify.sh"     "$DEST/claude/notify.sh"
+install -m 755 "$REPO/bin/terminal-glow"     "$DEST/bin/terminal-glow"
+ln -sfn "$DEST/bin/terminal-glow" "$HOME/.local/bin/terminal-glow"
+ok "helper command: terminal-glow (doctor · preview · notify-test · set)"
+# every setting: default | comment. Existing values in config.sh are never overwritten.
+settings=(
+  "GLOW_LANG=$LANG_OPT|en | ka — greeting & notification language"
+  "GLOW_GREETING=1|1 = one-line greeting in new terminals"
+  "GLOW_NOTIFY=1|1 = desktop notification when Claude finishes / waits"
+  "GLOW_SOUND=1|1 = play a sound with the notification"
+  "GLOW_NOTIFY_ALWAYS=0|1 = notify even while a terminal window is focused"
+  "GLOW_NOTIFY_IDLE=0|1 = also notify on 'Claude is waiting for your input'"
+  "GLOW_SL_K8S=1|1 = Kubernetes context in the Claude status line"
+  "GLOW_SL_COST=1|1 = ≈API cost estimate in the Claude status line"
+)
 if [ -f "$DEST/config.sh" ]; then
-  sed -i "s/^GLOW_LANG=.*/GLOW_LANG=$LANG_OPT/" "$DEST/config.sh"
-  ok "kept your config.sh (language → $LANG_OPT)"
+  sed -i "s/^GLOW_LANG=[a-z]*/GLOW_LANG=$LANG_OPT/" "$DEST/config.sh"
+  added=0
+  for kv in "${settings[@]}"; do
+    grep -q "^${kv%%=*}=" "$DEST/config.sh" && continue
+    printf '%-22s # %s\n' "${kv%%|*}" "${kv#*|}" >> "$DEST/config.sh"; added=$((added + 1))
+  done
+  msg="kept your config.sh (language → $LANG_OPT"
+  [ "$added" -gt 0 ] && msg+=", $added new setting(s) added"
+  ok "$msg)"
 else
-  cat > "$DEST/config.sh" <<EOF
-# terminal-glow settings (shell syntax; read by zsh and the Claude hooks)
-GLOW_LANG=$LANG_OPT         # en | ka — greeting & notification language
-GLOW_GREETING=1        # 1 = one-line greeting in new terminals
-GLOW_NOTIFY=1          # 1 = desktop notification when Claude finishes / waits
-GLOW_SOUND=1           # 1 = play a sound with the notification
-GLOW_NOTIFY_ALWAYS=0   # 1 = notify even while a terminal window is focused
-EOF
+  { echo "# terminal-glow settings (shell syntax; read by zsh and the Claude hooks)"
+    echo "# change from the shell with:  terminal-glow set <key> <value>"
+    for kv in "${settings[@]}"; do printf '%-22s # %s\n' "${kv%%|*}" "${kv#*|}"; done
+  } > "$DEST/config.sh"
   ok "wrote config.sh"
 fi
 
-# starship prompt
-if [ -f "$HOME/.config/starship.toml" ] && ! grep -q "$MARK" "$HOME/.config/starship.toml"; then
-  [ -f "$STATE/starship.toml.bak" ] || cp "$HOME/.config/starship.toml" "$STATE/starship.toml.bak"
+# starship prompt — never clobber edits the user made to our starship.toml
+sst="$HOME/.config/starship.toml"
+if [ -f "$sst" ] && ! grep -q "$MARK" "$sst"; then
+  [ -f "$STATE/starship.toml.bak" ] || cp "$sst" "$STATE/starship.toml.bak"
   info "backed up your old starship.toml"
 fi
-install -D -m 644 "$REPO/config/starship.toml" "$HOME/.config/starship.toml"
-ok "starship prompt"
+if [ -f "$sst" ] && grep -q "$MARK" "$sst" && [ -f "$STATE/starship.installed.toml" ] \
+   && ! cmp -s "$sst" "$STATE/starship.installed.toml" && ! cmp -s "$sst" "$REPO/config/starship.toml"; then
+  cp "$REPO/config/starship.toml" "$DEST/starship.toml.new"
+  warn "you edited ~/.config/starship.toml — kept it; the new default is in $DEST/starship.toml.new"
+else
+  install -D -m 644 "$REPO/config/starship.toml" "$sst"
+  cp "$REPO/config/starship.toml" "$STATE/starship.installed.toml"
+  ok "starship prompt"
+fi
 
 # ~/.zshrc hook
 touch "$HOME/.zshrc"
@@ -120,7 +151,7 @@ if grep -qF "$MARK" "$HOME/.zshrc"; then
   ok "~/.zshrc already loads terminal-glow"
 else
   cp "$HOME/.zshrc" "$STATE/zshrc.bak"
-  [ -n "$(tail -c1 "$HOME/.zshrc")" ] && echo >> "$HOME/.zshrc"
+  if [ -n "$(tail -c1 "$HOME/.zshrc")" ]; then echo >> "$HOME/.zshrc"; touch "$STATE/zshrc-added-newline"; fi
   printf '[ -f "$HOME/.config/terminal-glow/glow.zsh" ] && source "$HOME/.config/terminal-glow/glow.zsh"  %s\n' "$MARK" >> "$HOME/.zshrc"
   ok "added one line to ~/.zshrc"
 fi
@@ -194,6 +225,9 @@ if [ "$DO_CLAUDE" = 1 ]; then
     while IFS= read -r d; do
       [ -d "$d" ] || continue
       f="$d/settings.json"; [ -s "$f" ] || echo '{}' > "$f"
+      if ! jq empty "$f" 2>/dev/null; then
+        warn "$f is not valid JSON — left untouched (fix it and re-run)"; continue
+      fi
       tag=$(basename "$d")
       [ -f "$STATE/$tag.settings.json.bak" ] || cp "$f" "$STATE/$tag.settings.json.bak"
       # remember a pre-existing (non terminal-glow) status line so uninstall can restore it
@@ -207,7 +241,7 @@ if [ "$DO_CLAUDE" = 1 ]; then
         | .hooks = (.hooks // {})
         | .hooks.Stop         = ((.hooks.Stop // [])         | strip) + ours
         | .hooks.Notification = ((.hooks.Notification // []) | strip) + ours
-      ' "$f" > "$tmp" && mv "$tmp" "$f"
+      ' "$f" > "$tmp" && write_over "$tmp" "$f"
       ok "$d/settings.json"
     done < <(printf '%s\n' "${dirs[@]}" | awk '!seen[$0]++')
     info "restart Claude Code to see the status line"
@@ -215,4 +249,4 @@ if [ "$DO_CLAUDE" = 1 ]; then
 fi
 
 printf '\n%s%s  ✨ Done!%s Open a %snew terminal window%s (or run: exec zsh).\n' "$G" "$Bo" "$R" "$Bl" "$R"
-printf '  %sSettings: ~/.config/terminal-glow/config.sh · Undo everything: ./uninstall.sh%s\n\n' "$D" "$R"
+printf '  %sCheck it: terminal-glow doctor · Settings: terminal-glow set … · Undo: ./uninstall.sh%s\n\n' "$D" "$R"

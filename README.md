@@ -11,11 +11,12 @@ A beautiful, cozy terminal for people who live in **zsh** and **Claude Code** �
 | 🎨 **Catppuccin Mocha** | A new GNOME Terminal profile (your old one is left untouched), soft pastel colors, slight transparency, inner padding |
 | 🔤 **Nerd Font** | DejaVu Sans Mono Nerd Font — icons plus wide Unicode coverage (incl. Georgian, Cyrillic, Greek) |
 | 🚀 **Starship prompt** | Directory, git branch & status, ☸ Kubernetes context, Python/Node/Go versions, command duration, clock — segments appear only when relevant |
-| 🤖 **Claude Code status line** | Model · effort · ⚡fast · dir · git · ☸ k8s · context-window bar · lines ± · **5h / 7d usage %** with reset time · ≈cost · duration |
-| 🔔 **Notifications** | Desktop notification + sound when Claude finishes or needs your permission — only while you're *not* looking at the terminal |
+| 🤖 **Claude Code status line** | Model · effort · ⚡fast · output style · dir · git branch ⇡⇣ ✎ · ☸ k8s · context-window bar · lines ± · **5h / 7d usage %** with reset time · ≈cost · duration |
+| 🔔 **Notifications** | Desktop notification + sound when Claude finishes (with the first line of its reply) or needs your permission — only while you're *not* looking at the terminal |
 | 🏷️ **Tab titles** | Tabs running Claude are named `🤖 project` so you can tell them apart |
 | 🧰 **Modern CLI** | `eza` (ls with icons), `bat` (cat with colors), `fzf` (Ctrl+R / Ctrl+T / Alt+C), `zoxide` (`z name`), `btop`, autosuggestions & syntax highlighting |
 | 👋 **Greeting** | One short line in new terminals: `🌙 Good evening, you · 19:48 · ☸ context` |
+| 🩺 **`terminal-glow` command** | `doctor` checks the setup, `preview` shows the status line, `notify-test`, `set lang ka` … |
 
 ### 🤖 Claude Code status line
 
@@ -51,7 +52,13 @@ Options:
 ./install.sh --no-claude      # don't touch Claude Code settings
 ```
 
-Running `./install.sh` again is safe — it updates files without duplicating anything.
+Running `./install.sh` again is safe — it updates files without duplicating anything, keeps your language and settings, and won't overwrite a `starship.toml` you edited (the new default is saved as `~/.config/terminal-glow/starship.toml.new`).
+
+Check that everything is wired up:
+
+```bash
+terminal-glow doctor
+```
 
 ## Uninstall
 
@@ -63,7 +70,18 @@ Restores your previous GNOME Terminal profile, `~/.zshrc`, `starship.toml` and C
 
 ## Configure
 
-`~/.config/terminal-glow/config.sh`:
+From the shell:
+
+```bash
+terminal-glow set lang ka          # en | ka
+terminal-glow set sound off
+terminal-glow set cost off         # hide the ≈$ estimate (e.g. on a subscription)
+terminal-glow preview              # see the status line
+terminal-glow notify-test          # see / hear a notification
+terminal-glow config               # open config.sh in $EDITOR
+```
+
+or edit `~/.config/terminal-glow/config.sh` directly:
 
 ```bash
 GLOW_LANG=en           # en | ka
@@ -71,6 +89,9 @@ GLOW_GREETING=1        # one-line greeting in new terminals
 GLOW_NOTIFY=1          # desktop notifications from Claude Code
 GLOW_SOUND=1           # sound with notifications
 GLOW_NOTIFY_ALWAYS=0   # 1 = notify even when a terminal is focused
+GLOW_NOTIFY_IDLE=0     # 1 = also notify on "Claude is waiting for your input" (repeats Stop)
+GLOW_SL_K8S=1          # Kubernetes context in the Claude status line
+GLOW_SL_COST=1         # ≈API cost estimate in the Claude status line
 ```
 
 Prompt: edit `~/.config/starship.toml` ([docs](https://starship.rs/config/)).
@@ -84,6 +105,7 @@ Prompt: edit `~/.config/starship.toml` ([docs](https://starship.rs/config/)).
 - GNOME Terminal — a new profile `✨ terminal-glow`, set as default
 - `~/.claude*/settings.json` — `statusLine` + `Stop`/`Notification` hooks (your other hooks are kept)
 - `~/.local/share/fonts/terminal-glow/` — the font
+- `~/.local/bin/terminal-glow` — the helper command (a symlink)
 
 Backups live in `~/.config/terminal-glow/state/`.
 
@@ -93,6 +115,15 @@ Backups live in `~/.config/terminal-glow/state/`.
 
 ```zsh
 claude-work() { CLAUDE_CONFIG_DIR="$HOME/.claude-work" _glow_claude work "$@" }
+```
+
+If you already have an `alias claude=…`, terminal-glow leaves it alone.
+
+## Development
+
+```bash
+tests/run.sh      # ~135 checks in a throw-away $HOME: status line, notifications,
+                  # install → reinstall → uninstall round trip, zsh startup
 ```
 
 ## License

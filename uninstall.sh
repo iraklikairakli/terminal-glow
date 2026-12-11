@@ -7,7 +7,13 @@ set -uo pipefail
 DEST="$HOME/.config/terminal-glow"
 STATE="$DEST/state"
 KEEP_FONT=0
-[ "${1:-}" = "--keep-font" ] && KEEP_FONT=1
+for a in "$@"; do
+  case "$a" in
+    --keep-font) KEEP_FONT=1 ;;
+    -h|--help) sed -n '2,4p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "Unknown option: $a" >&2; exit 1 ;;
+  esac
+done
 
 P=$'\033[38;2;203;166;247m' G=$'\033[38;2;166;227;161m' Y=$'\033[38;2;249;226;175m'
 D=$'\033[38;2;108;112;134m' Bo=$'\033[1m' R=$'\033[0m'
@@ -24,6 +30,10 @@ step "Shell"
 if [ -f "$HOME/.zshrc" ] && grep -qF "# terminal-glow" "$HOME/.zshrc"; then
   cp "$HOME/.zshrc" "$HOME/.zshrc.before-terminal-glow-uninstall"
   sed -i '/# terminal-glow$/d' "$HOME/.zshrc"
+  # we added a newline to a file that had none — take it back off
+  if [ -f "$STATE/zshrc-added-newline" ] && [ -s "$HOME/.zshrc" ] && [ -z "$(tail -c1 "$HOME/.zshrc")" ]; then
+    truncate -s -1 "$HOME/.zshrc"
+  fi
   ok "removed the terminal-glow line from ~/.zshrc"
 fi
 if [ -f "$STATE/starship.toml.bak" ]; then
@@ -43,9 +53,9 @@ if [ -f "$STATE/gnome-profile-id" ] && have gsettings && have dconf; then
   list=$(gsettings get org.gnome.Terminal.ProfilesList list)
   newlist=$(sed -e "s/, '$id'//; s/'$id', //; s/'$id'//" <<<"$list")
   [ "$newlist" = "[]" ] && newlist="@as []"
-  if [ -n "$prev" ] && [[ "$newlist" == *"$prev"* ]]; then
-    gsettings set org.gnome.Terminal.ProfilesList default "$prev"
-  fi
+  # previous default if it still exists, otherwise the first remaining profile
+  [ -n "$prev" ] && [[ "$newlist" == *"'$prev'"* ]] || prev=$(grep -oE "[0-9a-f-]{36}" <<<"$newlist" | head -n1)
+  [ -n "$prev" ] && gsettings set org.gnome.Terminal.ProfilesList default "$prev"
   gsettings set org.gnome.Terminal.ProfilesList list "$newlist"
   dconf reset -f "/org/gnome/terminal/legacy/profiles:/:$id/"
   ok "removed '✨ terminal-glow' profile, restored your previous default"
@@ -61,7 +71,8 @@ fi
 step "Claude Code"
 if have jq; then
   for f in "$HOME/.claude/settings.json" "${CLAUDE_CONFIG_DIR:+$CLAUDE_CONFIG_DIR/settings.json}" "$HOME"/.claude-*/settings.json; do
-    [ -n "$f" ] && [ -f "$f" ] && grep -q "terminal-glow" "$f" || continue
+    if [ -z "$f" ] || [ ! -f "$f" ] || ! grep -q "terminal-glow" "$f"; then continue; fi
+    jq empty "$f" 2>/dev/null || { warn "$f is not valid JSON — remove terminal-glow entries by hand"; continue; }
     tag=$(basename "$(dirname "$f")")
     prev="null"; [ -f "$STATE/$tag.statusLine.json" ] && prev=$(cat "$STATE/$tag.statusLine.json")
     tmp=$(mktemp)
@@ -75,7 +86,8 @@ if have jq; then
           | .hooks |= with_entries(select(.value != null and .value != []))
           | if .hooks == {} then del(.hooks) else . end
         else . end
-    ' "$f" > "$tmp" && mv "$tmp" "$f" && ok "$f"
+    ' "$f" > "$tmp" && cat "$tmp" > "$f" && ok "$f"   # cat keeps symlinks intact
+    rm -f "$tmp"
   done
 else
   warn "jq not found — remove statusLine/hooks mentioning terminal-glow from ~/.claude/settings.json by hand"
@@ -86,6 +98,7 @@ step "Files"
 if [ "$KEEP_FONT" = 0 ] && [ -d "$HOME/.local/share/fonts/terminal-glow" ]; then
   rm -rf "$HOME/.local/share/fonts/terminal-glow"; fc-cache -f >/dev/null 2>&1; ok "removed font"
 fi
+[ -L "$HOME/.local/bin/terminal-glow" ] && rm -f "$HOME/.local/bin/terminal-glow" && ok "removed terminal-glow command"
 rm -rf "$DEST"
 ok "removed ~/.config/terminal-glow"
 

@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+# ✨ terminal-glow — small helper CLI
+#   terminal-glow doctor            check that every piece is installed and wired up
+#   terminal-glow preview           render the Claude Code status line with sample data
+#   terminal-glow notify-test       send a test desktop notification (+ sound)
+#   terminal-glow set <key> <val>   change a setting, e.g.  set lang ka · set sound off
+#   terminal-glow config            open config.sh in $EDITOR
+set -uo pipefail
+
+DEST="$HOME/.config/terminal-glow"
+CFG="$DEST/config.sh"
+P=$'\033[38;2;203;166;247m' G=$'\033[38;2;166;227;161m' Y=$'\033[38;2;249;226;175m'
+Rd=$'\033[38;2;243;139;168m' D=$'\033[38;2;108;112;134m' Bo=$'\033[1m' R=$'\033[0m'
+have() { command -v "$1" >/dev/null 2>&1; }
+
+usage() { sed -n '3,7p' "$0" | sed 's/^# \{0,1\}//'; }
+
+# ── doctor ──────────────────────────────────────────────────────────
+doctor() {
+  local fails=0 warns=0
+  pass() { printf '  %s✓%s %s\n' "$G" "$R" "$*"; }
+  meh()  { printf '  %s!%s %s\n' "$Y" "$R" "$*"; warns=$((warns + 1)); }
+  bad()  { printf '  %s✗%s %s\n' "$Rd" "$R" "$*"; fails=$((fails + 1)); }
+  sect() { printf '\n%s%s%s%s\n' "$P" "$Bo" "$*" "$R"; }
+
+  printf '%s%s✨ terminal-glow doctor%s\n' "$P" "$Bo" "$R"
+  sect "Files"
+  [ -f "$DEST/glow.zsh" ] && pass "glow.zsh" || bad "glow.zsh missing — run ./install.sh"
+  [ -f "$CFG" ] && pass "config.sh" || bad "config.sh missing — run ./install.sh"
+  grep -qF "# terminal-glow" "$HOME/.zshrc" 2>/dev/null && pass "~/.zshrc loads terminal-glow" || bad "~/.zshrc does not load terminal-glow"
+  [ -x "$DEST/claude/statusline.sh" ] && pass "status line script" || bad "status line script missing"
+  [ -x "$DEST/claude/notify.sh" ] && pass "notify script" || bad "notify script missing"
+
+  sect "Shell & tools"
+  [ "$(basename "${SHELL:-}")" = zsh ] && pass "login shell is zsh" || meh "login shell is ${SHELL:-?} (chsh -s \$(command -v zsh))"
+  have jq && pass "jq" || bad "jq (required by the status line & notifications)"
+  have starship && pass "starship $(starship --version 2>/dev/null | head -n1 | awk '{print $2}')" || bad "starship not found"
+  local t; for t in fzf bat eza zoxide fd btop; do have "$t" && pass "$t" || meh "$t not installed (optional)"; done
+  if have fc-list; then
+    fc-list 2>/dev/null | grep -q "DejaVuSansM Nerd Font" && pass "Nerd Font" || meh "DejaVuSansM Nerd Font not found — icons may show as boxes"
+  fi
+
+  sect "Claude Code"
+  local f any=0
+  for f in "$HOME/.claude/settings.json" "${CLAUDE_CONFIG_DIR:+$CLAUDE_CONFIG_DIR/settings.json}" "$HOME"/.claude-*/settings.json; do
+    [ -n "$f" ] && [ -f "$f" ] || continue
+    any=1
+    if ! jq empty "$f" 2>/dev/null; then bad "$f is not valid JSON"; continue; fi
+    if jq -e '.statusLine.command // "" | contains("terminal-glow")' "$f" >/dev/null; then
+      pass "$f: status line"
+    else
+      meh "$f: status line is not terminal-glow's"
+    fi
+    jq -e '[.hooks.Stop[]?.hooks[]?.command // ""] | any(contains("terminal-glow"))' "$f" >/dev/null \
+      && pass "$f: notification hooks" || meh "$f: notification hooks not set"
+  done
+  [ "$any" = 1 ] || meh "no Claude Code settings.json found"
+  if [ -x "$DEST/claude/statusline.sh" ] && have jq; then
+    local out; out=$(printf '{"model":{"display_name":"Test"}}' | "$DEST/claude/statusline.sh" 2>&1)
+    [[ "$out" == *Test* ]] && pass "status line renders" || bad "status line failed: $out"
+  fi
+
+  sect "Notifications"
+  have notify-send && pass "notify-send" || meh "notify-send missing (apt install libnotify-bin)"
+  have paplay && pass "paplay (sound)" || meh "paplay missing (apt install pulseaudio-utils)"
+  if [ -n "${WAYLAND_DISPLAY:-}" ]; then
+    meh "Wayland session: can't detect a focused terminal, so you'll be notified even while looking"
+  fi
+
+  printf '\n'
+  if (( fails > 0 )); then printf '%s%d problem(s)%s, %d warning(s)\n' "$Rd" "$fails" "$R" "$warns"; return 1
+  elif (( warns > 0 )); then printf '%sAll essentials OK%s, %d warning(s)\n' "$G" "$R" "$warns"
+  else printf '%sEverything looks great ✨%s\n' "$G" "$R"; fi
+}
+
+# ── preview ─────────────────────────────────────────────────────────
+preview() {
+  local sl="$DEST/claude/statusline.sh"
+  [ -x "$sl" ] || sl="$(dirname "$(readlink -f "$0")")/../claude/statusline.sh"
+  local now; now=$(date +%s)
+  local pct
+  for pct in 12 63 91; do
+    jq -n --arg dir "$PWD" --argjson now "$now" --argjson pct "$pct" '{
+      model: {display_name: "Opus 5.5"}, effort: {level: "medium"}, fast_mode: ($pct > 50),
+      workspace: {current_dir: $dir},
+      cost: {total_cost_usd: ($pct / 8), total_duration_ms: ($pct * 60000), total_lines_added: ($pct * 10), total_lines_removed: $pct},
+      context_window: {used_percentage: $pct},
+      rate_limits: {five_hour: {used_percentage: ($pct * 0.6), resets_at: ($now + 7200)},
+                    seven_day: {used_percentage: ($pct / 3), resets_at: ($now + 300000)}}
+    }' | "$sl"
+    printf '\n'
+  done
+}
+
+# ── notify-test ─────────────────────────────────────────────────────
+notify_test() {
+  local nt="$DEST/claude/notify.sh"
+  [ -x "$nt" ] || { echo "notify.sh not installed" >&2; return 1; }
+  printf '{"hook_event_name":"Stop","cwd":"%s","last_assistant_message":"This is a terminal-glow test notification ✨"}' "$PWD" |
+    GLOW_NOTIFY_ALWAYS=1 GLOW_NOTIFY=1 "$nt"
+  printf '%s✓%s sent — you should see a notification%s\n' "$G" "$R" "$( [ "${GLOW_SOUND:-1}" = 1 ] && echo ' and hear a sound')"
+}
+
+# ── set ─────────────────────────────────────────────────────────────
+set_opt() {
+  [ $# -eq 2 ] || { echo "usage: terminal-glow set <key> <value>" >&2; keys; return 1; }
+  [ -f "$CFG" ] || { echo "no $CFG — run ./install.sh first" >&2; return 1; }
+  local key=$1 val=$2 var
+  case "$key" in
+    lang)          var=GLOW_LANG ;;
+    greeting)      var=GLOW_GREETING ;;
+    notify)        var=GLOW_NOTIFY ;;
+    sound)         var=GLOW_SOUND ;;
+    notify-always) var=GLOW_NOTIFY_ALWAYS ;;
+    notify-idle)   var=GLOW_NOTIFY_IDLE ;;
+    k8s)           var=GLOW_SL_K8S ;;
+    cost)          var=GLOW_SL_COST ;;
+    *) echo "unknown key: $key" >&2; keys; return 1 ;;
+  esac
+  if [ "$var" = GLOW_LANG ]; then
+    [[ "$val" == en || "$val" == ka ]] || { echo "lang must be en or ka" >&2; return 1; }
+  else
+    case "$val" in
+      1|on|yes|true)   val=1 ;;
+      0|off|no|false)  val=0 ;;
+      *) echo "value must be on or off" >&2; return 1 ;;
+    esac
+  fi
+  if grep -q "^$var=" "$CFG"; then
+    sed -i "s/^$var=[^[:space:]#]*/$var=$val/" "$CFG"
+  else
+    printf '%s=%s\n' "$var" "$val" >> "$CFG"
+  fi
+  printf '%s✓%s %s=%s  %s(new terminals / next Claude refresh pick it up)%s\n' "$G" "$R" "$var" "$val" "$D" "$R"
+}
+keys() {
+  cat >&2 <<'EOF'
+keys:  lang en|ka · greeting on|off · notify on|off · sound on|off
+       notify-always on|off · notify-idle on|off · k8s on|off · cost on|off
+EOF
+}
+
+[ -f "$CFG" ] && . "$CFG"
+case "${1:-help}" in
+  doctor)              doctor ;;
+  preview)             preview ;;
+  notify-test|notify)  notify_test ;;
+  set)                 shift; set_opt "$@" ;;
+  config|edit)         exec "${VISUAL:-${EDITOR:-nano}}" "$CFG" ;;
+  -h|--help|help)      usage ;;
+  *) echo "unknown command: $1" >&2; usage >&2; exit 1 ;;
+esac
