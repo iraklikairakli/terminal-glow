@@ -60,6 +60,22 @@ doctor() {
     [[ "$out" == *Test* ]] && pass "status line renders" || bad "status line failed: $out"
   fi
 
+  local cf="${CODEX_HOME:-$HOME/.codex}/config.toml"
+  if [ -f "$cf" ] || have codex; then
+    sect "Codex"
+    if [ ! -f "$cf" ]; then meh "no $cf — run ./install.sh"
+    elif ! have python3; then meh "python3 missing — can't check $cf"
+    else
+      local r; r=$(python3 "$DEST/codex/configure.py" check "$cf" 2>&1)
+      case $? in
+        0) pass "$cf: $r" ;;
+        2) bad "$cf is not valid TOML" ;;
+        *) meh "$cf: terminal-glow settings not found — run ./install.sh" ;;
+      esac
+      grep -q '^notify *=.*terminal-glow' "$cf" && pass "Codex notifications" || meh "Codex notify is not terminal-glow's"
+    fi
+  fi
+
   sect "Notifications"
   have notify-send && pass "notify-send" || meh "notify-send missing (apt install libnotify-bin)"
   have paplay && pass "paplay (sound)" || meh "paplay missing (apt install pulseaudio-utils)"

@@ -93,6 +93,22 @@ else
   warn "jq not found — remove statusLine/hooks mentioning terminal-glow from ~/.claude/settings.json by hand"
 fi
 
+# ── Codex ───────────────────────────────────────────────────────────
+cf="${CODEX_HOME:-$HOME/.codex}/config.toml"
+if [ -f "$cf" ] && grep -q "# terminal-glow" "$cf"; then
+  step "Codex"
+  if have python3 && [ -f "$DEST/codex/configure.py" ]; then
+    if python3 "$DEST/codex/configure.py" uninstall "$cf"; then
+      ok "$cf"
+      if [ -f "$STATE/codex-config-created" ] && [ ! -s "$cf" ]; then rm -f "$cf"; fi
+    else
+      warn "could not clean $cf — remove the lines ending in '# terminal-glow' by hand"
+    fi
+  else
+    sed -i '/# terminal-glow$/d' "$cf" && ok "$cf"
+  fi
+fi
+
 # ── font & files ────────────────────────────────────────────────────
 step "Files"
 if [ "$KEEP_FONT" = 0 ] && [ -d "$HOME/.local/share/fonts/terminal-glow" ]; then

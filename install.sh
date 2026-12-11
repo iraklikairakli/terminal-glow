@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ✨ terminal-glow installer — pretty zsh + GNOME Terminal + Claude Code status line
-# Usage: ./install.sh [--lang en|ka] [--no-packages] [--no-font] [--no-gnome] [--no-claude]
+# Usage: ./install.sh [--lang en|ka] [--no-packages] [--no-font] [--no-gnome] [--no-claude] [--no-codex]
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -8,7 +8,7 @@ DEST="$HOME/.config/terminal-glow"
 STATE="$DEST/state"
 MARK="# terminal-glow"
 
-LANG_OPT="" DO_PKGS=1 DO_FONT=1 DO_GNOME=1 DO_CLAUDE=1
+LANG_OPT="" DO_PKGS=1 DO_FONT=1 DO_GNOME=1 DO_CLAUDE=1 DO_CODEX=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --lang) [ $# -ge 2 ] || { echo "--lang needs a value: en | ka" >&2; exit 1; }
@@ -18,6 +18,7 @@ while [ $# -gt 0 ]; do
     --no-font) DO_FONT=0 ;;
     --no-gnome) DO_GNOME=0 ;;
     --no-claude) DO_CLAUDE=0 ;;
+    --no-codex) DO_CODEX=0 ;;
     -h|--help) sed -n '2,3p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 1 ;;
   esac
@@ -45,7 +46,7 @@ if [ -z "$LANG_OPT" ]; then
 fi
 [[ "$LANG_OPT" == ka || "$LANG_OPT" == en ]] || { echo "--lang must be en or ka" >&2; exit 1; }
 
-mkdir -p "$DEST/claude" "$DEST/bin" "$STATE" "$HOME/.local/bin"
+mkdir -p "$DEST/claude" "$DEST/codex" "$DEST/bin" "$STATE" "$HOME/.local/bin"
 
 # Rewrite a file in place (keeps symlinks such as a dotfile-managed settings.json intact)
 write_over() { cat "$1" > "$2" && rm -f "$1"; }
@@ -97,6 +98,7 @@ step "Config files → ~/.config/terminal-glow"
 install -m 644 "$REPO/config/glow.zsh"      "$DEST/glow.zsh"
 install -m 755 "$REPO/claude/statusline.sh" "$DEST/claude/statusline.sh"
 install -m 755 "$REPO/claude/notify.sh"     "$DEST/claude/notify.sh"
+install -m 755 "$REPO/codex/configure.py"   "$DEST/codex/configure.py"
 install -m 755 "$REPO/bin/terminal-glow"     "$DEST/bin/terminal-glow"
 ln -sfn "$DEST/bin/terminal-glow" "$HOME/.local/bin/terminal-glow"
 ok "helper command: terminal-glow (doctor · preview · notify-test · set)"
@@ -245,6 +247,27 @@ if [ "$DO_CLAUDE" = 1 ]; then
       ok "$d/settings.json"
     done < <(printf '%s\n' "${dirs[@]}" | awk '!seen[$0]++')
     info "restart Claude Code to see the status line"
+  fi
+fi
+
+# ── 6. Codex: theme, status line, tab title, notifications ──────────
+CODEX_DIR="${CODEX_HOME:-$HOME/.codex}"
+if [ "$DO_CODEX" = 1 ] && { [ -d "$CODEX_DIR" ] || have codex; }; then
+  step "Codex (theme, status line, tab title, notifications)"
+  if ! have python3; then
+    warn "python3 is required to edit Codex's config.toml — skipped"
+  else
+    mkdir -p "$CODEX_DIR"
+    cf="$CODEX_DIR/config.toml"
+    [ -f "$cf" ] && [ ! -f "$STATE/codex.config.toml.bak" ] && cp "$cf" "$STATE/codex.config.toml.bak"
+    [ -f "$cf" ] || touch "$STATE/codex-config-created"
+    rc=0; notes=$(python3 "$DEST/codex/configure.py" install "$cf" "$DEST/claude/notify.sh" 2>&1) || rc=$?
+    case $rc in
+      0) ok "$cf"; [ -n "$notes" ] && while IFS= read -r n; do info "$n"; done <<<"$notes" ;;
+      2) warn "$cf is not valid TOML — left untouched (fix it and re-run)" ;;
+      *) warn "could not update $cf: $notes" ;;
+    esac
+    info "restart Codex to see it"
   fi
 fi
 

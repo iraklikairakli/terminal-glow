@@ -1,6 +1,6 @@
 # ✨ terminal-glow
 
-A beautiful, cozy terminal for people who live in **zsh** and **Claude Code** — in one command, and fully reversible.
+A beautiful, cozy terminal for people who live in **zsh**, **Claude Code** and **Codex** — in one command, and fully reversible.
 
 ![terminal-glow](screenshots/hero.png)
 
@@ -12,7 +12,8 @@ A beautiful, cozy terminal for people who live in **zsh** and **Claude Code** �
 | 🔤 **Nerd Font** | DejaVu Sans Mono Nerd Font — icons plus wide Unicode coverage (incl. Georgian, Cyrillic, Greek) |
 | 🚀 **Starship prompt** | Directory, git branch & status, ☸ Kubernetes context, Python/Node/Go versions, command duration, clock — segments appear only when relevant |
 | 🤖 **Claude Code status line** | Model · effort · ⚡fast · output style · dir · git branch ⇡⇣ ✎ · ☸ k8s · context-window bar · lines ± · **5h / 7d usage %** with reset time · ≈cost · duration |
-| 🔔 **Notifications** | Desktop notification + sound when Claude finishes (with the first line of its reply) or needs your permission — only while you're *not* looking at the terminal |
+| 🧠 **Codex** | Catppuccin theme, a status line (model · reasoning · dir · git · context · 5h / weekly limits) and a live tab title — set in `~/.codex/config.toml`, your own settings win |
+| 🔔 **Notifications** | Desktop notification + sound when Claude or Codex finishes (with the first line of the reply) or Claude needs your permission — only while you're *not* looking at the terminal |
 | 🏷️ **Tab titles** | Tabs running Claude are named `🤖 project` so you can tell them apart |
 | 🧰 **Modern CLI** | `eza` (ls with icons), `bat` (cat with colors), `fzf` (Ctrl+R / Ctrl+T / Alt+C), `zoxide` (`z name`), `btop`, autosuggestions & syntax highlighting |
 | 👋 **Greeting** | One short line in new terminals: `🌙 Good evening, you · 19:48 · ☸ context` |
@@ -23,6 +24,21 @@ A beautiful, cozy terminal for people who live in **zsh** and **Claude Code** �
 ![Claude Code status line](screenshots/status.png)
 
 Model · effort · ⚡fast · directory · git · ☸ k8s · context-window bar · lines ± · **5h / 7d usage** with reset time · ≈cost · session time. Colors go green → yellow → red as the context window or usage limits fill up. The cost is Claude Code's API-price estimate — on a Pro/Max subscription you are not billed per token.
+
+### 🧠 Codex
+
+Codex's status line is built from its own items, so terminal-glow configures it rather than replacing it:
+
+```toml
+notify = ["~/.config/terminal-glow/claude/notify.sh"]   # ✅ Codex is done · project
+[tui]
+theme = "catppuccin-mocha"
+status_line = ["model-with-reasoning", "fast-mode", "current-dir", "git-branch",
+               "context-used", "five-hour-limit", "weekly-limit"]
+terminal_title = ["run-state", "project-name"]
+```
+
+Every line it adds ends in `# terminal-glow`. Anything you already set (your own `notify`, `status_line`, `theme` …) is kept. Respects `$CODEX_HOME`.
 
 ### 🔍 fzf everywhere
 
@@ -50,6 +66,7 @@ Options:
 ./install.sh --no-font        # skip the Nerd Font download
 ./install.sh --no-gnome       # don't touch GNOME Terminal
 ./install.sh --no-claude      # don't touch Claude Code settings
+./install.sh --no-codex       # don't touch Codex settings
 ```
 
 Running `./install.sh` again is safe — it updates files without duplicating anything, keeps your language and settings, and won't overwrite a `starship.toml` you edited (the new default is saved as `~/.config/terminal-glow/starship.toml.new`).
@@ -66,7 +83,7 @@ terminal-glow doctor
 ./uninstall.sh                # add --keep-font to keep the font
 ```
 
-Restores your previous GNOME Terminal profile, `~/.zshrc`, `starship.toml` and Claude Code `statusLine`/hooks exactly as they were. Apt packages are left installed.
+Restores your previous GNOME Terminal profile, `~/.zshrc`, `starship.toml`, Claude Code `statusLine`/hooks and Codex `config.toml` exactly as they were. Apt packages are left installed.
 
 ## Configure
 
@@ -104,6 +121,7 @@ Prompt: edit `~/.config/starship.toml` ([docs](https://starship.rs/config/)).
 - `~/.config/gtk-3.0/gtk.css` — a marked block with terminal padding
 - GNOME Terminal — a new profile `✨ terminal-glow`, set as default
 - `~/.claude*/settings.json` — `statusLine` + `Stop`/`Notification` hooks (your other hooks are kept)
+- `~/.codex/config.toml` — `notify` + a few `[tui]` keys, each line marked `# terminal-glow`
 - `~/.local/share/fonts/terminal-glow/` — the font
 - `~/.local/bin/terminal-glow` — the helper command (a symlink)
 
@@ -122,7 +140,7 @@ If you already have an `alias claude=…`, terminal-glow leaves it alone.
 ## Development
 
 ```bash
-tests/run.sh      # ~135 checks in a throw-away $HOME: status line, notifications,
+tests/run.sh      # ~175 checks in a throw-away $HOME: status line, notifications, Codex config,
                   # install → reinstall → uninstall round trip, zsh startup
 ```
 

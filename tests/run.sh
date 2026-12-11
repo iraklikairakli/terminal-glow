@@ -7,7 +7,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SANDBOX=$(mktemp -d)
 trap 'rm -rf "$SANDBOX"' EXIT
 export HOME="$SANDBOX/home" XDG_CACHE_HOME="$SANDBOX/home/.cache"
-unset CLAUDE_CONFIG_DIR KUBECONFIG DISPLAY WAYLAND_DISPLAY TMUX TERM_PROGRAM
+unset CLAUDE_CONFIG_DIR CODEX_HOME KUBECONFIG DISPLAY WAYLAND_DISPLAY TMUX TERM_PROGRAM
 mkdir -p "$HOME" "$SANDBOX/bin"
 export PATH="$SANDBOX/bin:$PATH"
 SL="$REPO/claude/statusline.sh" NT="$REPO/claude/notify.sh"
@@ -177,6 +177,89 @@ run_nt '{"hook_event_name":"Stop","cwd":"/x"}'
 rm -rf "$HOME/.config/terminal-glow"
 "$NT" <<<'garbage' && ok "garbage input exits 0" || no "garbage input exits 0"
 
+# Codex: JSON comes as the last argument, not on stdin
+rm -f "$SANDBOX/notified"
+"$NT" '{"type":"agent-turn-complete","thread-id":"t","turn-id":"1","cwd":"/w/api","input-messages":["fix it"],"last-assistant-message":"**Fixed** the <bug>\nmore"}' </dev/null; sleep 0.1
+has "codex: title"            "$(notified)" "✅ Codex is done · api"
+has "codex: app name"         "$(notified)" "Codex"
+has "codex: first reply line" "$(notified)" "Fixed the &lt;bug&gt;"
+hasnt "codex: no second line" "$(notified)" "more"
+rm -f "$SANDBOX/notified"
+"$NT" '{"type":"agent-turn-complete","cwd":"/w/api"}' </dev/null; sleep 0.1
+has "codex: no message → default body" "$(notified)" "Your answer is ready"
+rm -f "$SANDBOX/notified"; "$NT" '{"type":"something-else"}' </dev/null
+[ -f "$SANDBOX/notified" ] && no "codex: unknown type ignored" || ok "codex: unknown type ignored"
+"$NT" 'not json' </dev/null && ok "codex: garbage arg exits 0" || no "codex: garbage arg exits 0"
+
+# ════════════════════════════════════════════════════════════════════
+sec "codex config.toml editing"
+CP="$REPO/codex/configure.py"
+toml_ok() { python3 -c 'import sys,tomllib; tomllib.load(open(sys.argv[1],"rb"))' "$1" 2>/dev/null; }
+tq() { python3 -c 'import sys,tomllib,json; d=tomllib.load(open(sys.argv[1],"rb")); print(json.dumps(eval(sys.argv[2],{"d":d})))' "$1" "$2"; }
+X="$SANDBOX/codex.toml"
+cat > "$X" <<'EOF'
+model = "gpt-5.6-sol"
+model_reasoning_effort = "high"
+[projects."/home/u"]
+trust_level = "trusted"
+
+[features]
+multi_agent = true
+
+[tui.model_availability_nux]
+"gpt-5.6-sol" = 4
+EOF
+cp "$X" "$SANDBOX/codex.orig"
+python3 "$CP" install "$X" /n.sh >/dev/null; eq "install exits 0" "$?" "0"
+toml_ok "$X" && ok "result is valid TOML" || no "result is valid TOML" "$(cat "$X")"
+eq "notify is top-level"         "$(tq "$X" 'd["notify"]')" '["/n.sh"]'
+eq "theme"                       "$(tq "$X" 'd["tui"]["theme"]')" '"catppuccin-mocha"'
+eq "status line items"           "$(tq "$X" 'd["tui"]["status_line"]')" '["model-with-reasoning", "fast-mode", "current-dir", "git-branch", "context-used", "five-hour-limit", "weekly-limit"]'
+eq "terminal title"              "$(tq "$X" 'd["tui"]["terminal_title"]')" '["run-state", "project-name"]'
+eq "existing [tui.*] subtable kept" "$(tq "$X" 'd["tui"]["model_availability_nux"]')" '{"gpt-5.6-sol": 4}'
+eq "user keys untouched"         "$(tq "$X" '[d["model"], d["features"], d["projects"]]')" '["gpt-5.6-sol", {"multi_agent": true}, {"/home/u": {"trust_level": "trusted"}}]'
+python3 "$CP" install "$X" /n.sh >/dev/null; python3 "$CP" install "$X" /n.sh >/dev/null
+eq "idempotent (3 installs → 7 marked lines)" "$(grep -c '# terminal-glow$' "$X")" "7"
+toml_ok "$X" && ok "still valid after reinstall" || no "invalid after reinstall"
+python3 "$CP" uninstall "$X"; cmp -s "$X" "$SANDBOX/codex.orig" && ok "uninstall restores byte-for-byte" || no "uninstall differs" "$(diff "$SANDBOX/codex.orig" "$X")"
+
+# user already has [tui] with their own status_line and a notify program
+printf 'notify = ["my-notifier"]\nmodel = "m"\n\n[tui]\nstatus_line = ["model-with-reasoning"]\nanimations = false\n' > "$X"; cp "$X" "$SANDBOX/codex.orig"
+out=$(python3 "$CP" install "$X" /n.sh)
+has "reports kept notify"     "$out" "kept your own \`notify\`"
+has "reports kept status_line" "$out" "status_line"
+eq "user notify kept"         "$(tq "$X" 'd["notify"]')" '["my-notifier"]'
+eq "user status_line kept"    "$(tq "$X" 'd["tui"]["status_line"]')" '["model-with-reasoning"]'
+eq "theme added into existing [tui]" "$(tq "$X" '[d["tui"]["theme"], d["tui"]["animations"]]')" '["catppuccin-mocha", false]'
+python3 "$CP" uninstall "$X"; cmp -s "$X" "$SANDBOX/codex.orig" && ok "…uninstall restores it" || no "…uninstall differs" "$(diff "$SANDBOX/codex.orig" "$X")"
+
+# dotted top-level tui.theme, no [tui] table
+printf 'tui.theme = "dracula"\n' > "$X"
+python3 "$CP" install "$X" /n.sh >/dev/null; rc=$?
+toml_ok "$X" && [ $rc -eq 0 ] && ok "dotted tui.theme handled" || no "dotted tui.theme broke the file" "rc=$rc $(cat "$X")"
+
+# user adds a key under the [tui] header we created, then uninstalls
+printf 'model = "m"\n' > "$X"
+python3 "$CP" install "$X" /n.sh >/dev/null
+printf 'animations = false\n' >> "$X"
+python3 "$CP" uninstall "$X"
+eq "user key under our [tui] survives uninstall" "$(tq "$X" 'd.get("tui")')" '{"animations": false}'
+
+# invalid TOML is never touched
+printf 'model = \n[broken\n' > "$X"; cp "$X" "$SANDBOX/codex.orig"
+python3 "$CP" install "$X" /n.sh >/dev/null 2>&1; eq "invalid TOML → exit 2" "$?" "2"
+cmp -s "$X" "$SANDBOX/codex.orig" && ok "invalid TOML untouched" || no "invalid TOML modified"
+
+# no file yet / no trailing newline / symlink
+rm -f "$X"; python3 "$CP" install "$X" /n.sh >/dev/null && toml_ok "$X" && ok "creates a missing config.toml" || no "creates a missing config.toml"
+python3 "$CP" uninstall "$X"; eq "…and uninstall leaves it empty" "$(cat "$X")" ""
+printf 'model = "m"' > "$X"; python3 "$CP" install "$X" /n.sh >/dev/null
+toml_ok "$X" && eq "no trailing newline handled" "$(tq "$X" 'd["model"]')" '"m"' || no "no trailing newline broke it"
+printf 'model = "m"\n' > "$SANDBOX/real.toml"; ln -sf "$SANDBOX/real.toml" "$X"
+python3 "$CP" install "$X" /n.sh >/dev/null
+[ -L "$X" ] && grep -q terminal-glow "$SANDBOX/real.toml" && ok "symlinked config.toml stays a symlink" || no "symlink replaced"
+rm -f "$X"
+
 # ════════════════════════════════════════════════════════════════════
 sec "install → reinstall → uninstall round trip"
 printf '# my zshrc\nalias k=kubectl' > "$HOME/.zshrc"            # no trailing newline on purpose
@@ -193,6 +276,9 @@ EOF
 echo '{"theme":"dark"}' > "$SANDBOX/dotfiles/work-settings.json"
 ln -s "$SANDBOX/dotfiles/work-settings.json" "$HOME/.claude-work/settings.json"
 echo '{ "broken": ' > "$HOME/.claude-broken/settings.json"
+mkdir -p "$HOME/.codex"
+printf 'model = "gpt-5.6-sol"\n[projects."/home/u"]\ntrust_level = "trusted"\n\n[tui.model_availability_nux]\n"gpt-5.6-sol" = 4\n' > "$HOME/.codex/config.toml"
+cp "$HOME/.codex/config.toml" "$SANDBOX/codexcfg.orig"
 cp "$HOME/.zshrc" "$SANDBOX/zshrc.orig"; cp "$HOME/.config/starship.toml" "$SANDBOX/starship.orig"
 cp "$HOME/.claude/settings.json" "$SANDBOX/claude.orig"; cp "$HOME/.claude-broken/settings.json" "$SANDBOX/broken.orig"
 
@@ -219,6 +305,12 @@ eq "unrelated settings kept" "$(jq -r .model "$S")" "opus"
 [ -L "$HOME/.claude-work/settings.json" ] && ok "symlinked settings.json stays a symlink" || no "symlinked settings.json was replaced by a file"
 has "…and the dotfile target got updated" "$(cat "$SANDBOX/dotfiles/work-settings.json")" "terminal-glow"
 
+CX="$HOME/.codex/config.toml"
+toml_ok "$CX" && ok "codex: config.toml valid after install" || no "codex: config.toml invalid" "$(cat "$CX")"
+has "codex: notify → our script" "$(tq "$CX" 'd["notify"][0]')" "terminal-glow/claude/notify.sh"
+[ -x "$(tq "$CX" 'd["notify"][0]' | tr -d '"')" ] && ok "codex: notify script is executable" || no "codex: notify script missing"
+eq "codex: theme" "$(tq "$CX" 'd["tui"]["theme"]')" '"catppuccin-mocha"'
+
 # reinstall: no --lang, no tty → must keep ka; must not duplicate anything
 printf '\nformat = "$directory$character"  # my tweak\n' >> "$HOME/.config/starship.toml"
 log=$(inst); rc=$?
@@ -226,6 +318,7 @@ eq "reinstall exits 0" "$rc" "0"
 grep -q '^GLOW_LANG=ka' "$C" && ok "reinstall keeps language (ka)" || no "reinstall reset the language" "$(grep GLOW_LANG "$C")"
 eq "still one loader line" "$(grep -c '# terminal-glow$' "$HOME/.zshrc")" "1"
 eq "hooks not duplicated" "$(jq '[.hooks.Stop[].hooks[].command] | length' "$S")" "2"
+eq "codex: no duplicates after reinstall" "$(grep -c '# terminal-glow$' "$CX")" "7"
 eq "Notification hook once" "$(jq '[.hooks.Notification[].hooks[].command] | length' "$S")" "1"
 grep -q 'my tweak' "$HOME/.config/starship.toml" && ok "edited starship.toml preserved" || no "edited starship.toml clobbered"
 [ -f "$HOME/.config/terminal-glow/starship.toml.new" ] && ok "new default saved next to it" || no "starship.toml.new missing"
@@ -252,6 +345,7 @@ out=$("$TG" preview | strip); has "tg preview renders" "$out" "Opus 5.5"; has "�
 out=$("$TG" doctor 2>&1 | strip); has "tg doctor finds the zshrc hook" "$out" "✓ ~/.zshrc loads terminal-glow"
 has "tg doctor checks statusline render" "$out" "✓ status line renders"
 has "tg doctor flags broken settings.json" "$out" "is not valid JSON"
+has "tg doctor checks codex" "$out" "✓ Codex notifications"
 out=$("$TG" help); has "tg help" "$out" "doctor"
 
 # ── glow.zsh in a real interactive zsh ──────────────────────────────
@@ -287,6 +381,7 @@ out=$(TERM=xterm-256color script -qec 'zsh -i -c true' /dev/null 2>&1 | strip); 
 log=$("$REPO/uninstall.sh" 2>&1); rc=$?
 eq "uninstall exits 0" "$rc" "0"
 cmp -s "$HOME/.zshrc" "$SANDBOX/zshrc.orig" && ok ".zshrc restored byte-for-byte" || no ".zshrc differs" "$(diff "$SANDBOX/zshrc.orig" "$HOME/.zshrc")"
+cmp -s "$HOME/.codex/config.toml" "$SANDBOX/codexcfg.orig" && ok "codex config.toml restored byte-for-byte" || no "codex config differs" "$(diff "$SANDBOX/codexcfg.orig" "$HOME/.codex/config.toml")"
 cmp -s "$HOME/.config/starship.toml" "$SANDBOX/starship.orig" && ok "starship.toml restored" || no "starship.toml not restored"
 eq "settings.json restored (semantically)" "$(jq -S . "$S")" "$(jq -S . "$SANDBOX/claude.orig")"
 [ -L "$HOME/.claude-work/settings.json" ] && ok "symlink still a symlink" || no "symlink replaced"
@@ -303,6 +398,11 @@ log=$(inst --lang en); eq "install into an empty HOME" "$?" "0"
 log=$("$REPO/uninstall.sh" 2>&1); eq "uninstall from it" "$?" "0"
 [ ! -e "$HOME/.config/starship.toml" ] && ok "our starship.toml removed (none before)" || no "starship.toml left behind"
 eq ".zshrc empty again" "$(cat "$HOME/.zshrc")" ""
+if command -v codex >/dev/null; then
+  [ ! -e "$HOME/.codex/config.toml" ] && ok "codex config.toml we created is removed" || no "codex config.toml left behind" "$(cat "$HOME/.codex/config.toml")"
+fi
+log=$(inst --lang en --no-codex); [ ! -e "$HOME/.codex/config.toml" ] && ok "--no-codex skips Codex" || no "--no-codex skips Codex"
+"$REPO/uninstall.sh" >/dev/null 2>&1
 
 # ════════════════════════════════════════════════════════════════════
 printf '\n%s%d passed%s' "$G" "$pass" "$R"

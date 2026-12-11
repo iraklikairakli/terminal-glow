@@ -1,10 +1,22 @@
 #!/usr/bin/env bash
-# terminal-glow — desktop notification + sound for Claude Code hooks.
-#   Stop          → "answer is ready" + the first line of Claude's reply
-#   Notification  → Claude needs permission / is waiting for you
+# terminal-glow — desktop notification + sound for Claude Code and Codex.
+#   Claude Code hooks (JSON on stdin):
+#     Stop          → "answer is ready" + the first line of Claude's reply
+#     Notification  → Claude needs permission / is waiting for you
+#   Codex `notify` (JSON as the last argument):
+#     agent-turn-complete → "answer is ready" + the first line of Codex's reply
 # Stays quiet while a terminal window is focused (you're already looking),
 # unless GLOW_NOTIFY_ALWAYS=1.
-input=$(cat)
+agent=Claude
+if [ $# -gt 0 ]; then          # Codex passes the JSON as the last argument
+  input=${!#}; agent=Codex
+  # normalise to the Claude hook shape used below
+  input=$(jq -c 'if .type == "agent-turn-complete"
+                 then {hook_event_name: "Stop", cwd, last_assistant_message: .["last-assistant-message"]}
+                 else {hook_event_name: (.type // "")} end' <<<"$input" 2>/dev/null) || exit 0
+else
+  input=$(cat)
+fi
 [ -f "$HOME/.config/terminal-glow/config.sh" ] && . "$HOME/.config/terminal-glow/config.sh"
 [ "${GLOW_NOTIFY:-1}" = "0" ] && exit 0
 
@@ -32,9 +44,9 @@ fi
 
 sounds=/usr/share/sounds/freedesktop/stereo
 if [ "${GLOW_LANG:-en}" = "ka" ]; then
-  t_done="✅ Claude დაასრულა"; m_done="პასუხი მზადაა"; t_wait="🔔 Claude გელოდება"
+  t_done="✅ $agent დაასრულა"; m_done="პასუხი მზადაა"; t_wait="🔔 $agent გელოდება"
 else
-  t_done="✅ Claude is done"; m_done="Your answer is ready"; t_wait="🔔 Claude needs you"
+  t_done="✅ $agent is done"; m_done="Your answer is ready"; t_wait="🔔 $agent needs you"
 fi
 
 # jq filter: first non-blank line of a reply, markdown stripped, ≤160 chars
@@ -68,7 +80,7 @@ esac
 esc() { local s=${1//&/"&amp;"}; s=${s//</"&lt;"}; printf '%s' "${s//>/"&gt;"}"; }
 
 command -v notify-send >/dev/null && \
-  notify-send -a "Claude Code" -i utilities-terminal -u "$urgency" -t 8000 "$title" "$(esc "$body")" 2>/dev/null
+  notify-send -a "${agent/Claude/Claude Code}" -i utilities-terminal -u "$urgency" -t 8000 "$title" "$(esc "$body")" 2>/dev/null
 [ "${GLOW_SOUND:-1}" = "1" ] && command -v paplay >/dev/null && [ -f "$sound" ] && \
   (paplay "$sound" >/dev/null 2>&1 &)
 exit 0
